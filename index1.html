@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>شجرة العائلة</title>
+
+<style>
+body {
+  margin: 0;
+  font-family: 'Cairo', sans-serif;
+  background: radial-gradient(circle at center, #0f2027, #203a43, #2c5364);
+  color: white;
+  overflow: hidden;
+}
+
+header {
+  text-align: center;
+  padding: 20px;
+  font-size: 28px;
+  font-weight: bold;
+  background: rgba(0,0,0,0.4);
+}
+
+#controls {
+  position: fixed;
+  right: 20px;
+  top: 90px;
+  background: rgba(255,255,255,0.1);
+  padding: 15px;
+  border-radius: 15px;
+  backdrop-filter: blur(10px);
+  width: 220px;
+  z-index: 10;
+}
+
+input, select, button {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: none;
+}
+
+button {
+  background: #00c9a7;
+  color: white;
+  cursor: pointer;
+  font-weight: bold;
+}
+
+#tree-container {
+  width: 100vw;
+  height: calc(100vh - 80px);
+  overflow: hidden;
+  position: relative;
+}
+
+#tree-wrapper {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: center center;
+  transition: transform 0.2s ease;
+}
+
+.node {
+  position: absolute;
+  background: #e8f0ff;
+  color: #000;
+  border: 3px solid #00c9a7;
+  border-radius: 50%;
+  width: 90px;
+  height: 90px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-weight: bold;
+  box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+  cursor: pointer;
+}
+
+svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.menu {
+  position: absolute;
+  background: rgba(255,255,255,0.95);
+  color: black;
+  border-radius: 10px;
+  box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+  padding: 5px;
+  display: none;
+  flex-direction: column;
+  z-index: 20;
+}
+
+.menu button {
+  background: none;
+  color: black;
+  border: none;
+  padding: 5px 10px;
+  cursor: pointer;
+  text-align: right;
+  width: 100%;
+}
+
+.menu button:hover {
+  background: #00c9a7;
+  color: white;
+}
+</style>
+</head>
+
+<body>
+<header>شجرة العائلة</header>
+
+<div id="controls">
+  <input id="name" placeholder="الاسم">
+  <select id="parent"><option value="">بدون أب</option></select>
+  <button onclick="addNode()">إضافة</button>
+  <button onclick="zoomIn()">تكبير</button>
+  <button onclick="zoomOut()">تصغير</button>
+</div>
+
+<div id="tree-container">
+  <div id="tree-wrapper">
+    <svg id="lines"></svg>
+    <div id="tree"></div>
+  </div>
+</div>
+
+<div id="menu" class="menu">
+  <button onclick="editNode()">تعديل</button>
+  <button onclick="addChild()">إضافة ابن</button>
+  <button onclick="deleteNode()">حذف</button>
+</div>
+
+<script>
+let nodes = [];
+let scale = 1;
+let selectedNode = null;
+
+function addNode(parentId = null){
+  const nameInput = document.getElementById("name");
+  const name = nameInput.value.trim();
+  const parentSelectValue = document.getElementById("parent").value;
+  const parent = parentId !== null ? parentId : parentSelectValue || "";
+
+  if (!name) return;
+
+  nodes.push({
+    id: Date.now(),
+    name,
+    parent: parent || "",
+    x: 0,
+    y: 0
+  });
+
+  nameInput.value = "";
+  updateParent();
+  render();
+}
+
+function updateParent(){
+  const parent = document.getElementById("parent");
+  parent.innerHTML = '<option value="">بدون أب</option>';
+  nodes.forEach(n=>{
+    parent.innerHTML += `<option value="${n.id}">${n.name}</option>`;
+  });
+}
+
+function getChildren(id){
+  return nodes.filter(n=>n.parent == id);
+}
+
+function computeWidth(id){
+  const children = getChildren(id);
+  if(children.length === 0) return 1;
+  let total = 0;
+  children.forEach(c => total += computeWidth(c.id));
+  return total;
+}
+
+function render(){
+  const tree = document.getElementById("tree");
+  const svg  = document.getElementById("lines");
+
+  tree.innerHTML = '';
+  svg.innerHTML  = '';
+
+  svg.setAttribute("width", 5000);
+  svg.setAttribute("height", 5000);
+
+  defineArrowMarker(svg);
+
+  const roots = nodes.filter(n => !n.parent);
+
+  let startX = 200;
+
+  roots.forEach(root=>{
+    const totalWidth = computeWidth(root.id) * 150;
+    drawNode(root, startX, 50);
+    startX += totalWidth + 100;
+  });
+
+  requestAnimationFrame(drawLines);
+  requestAnimationFrame(autoScale);
+}
+
+function drawNode(node, x, y){
+  const width = computeWidth(node.id);
+  const nodeX = x + (width * 150) / 2 - 45;
+  const nodeY = y;
+
+  const div = document.createElement('div');
+  div.className = 'node';
+  div.innerText = node.name;
+  div.style.left = nodeX + 'px';
+  div.style.top  = nodeY + 'px';
+
+  div.onclick = (e)=>{
+    e.stopPropagation();
+    showMenu(e, node);
+  };
+
+  document.getElementById('tree').appendChild(div);
+
+  node.x = nodeX;
+  node.y = nodeY;
+
+  const children = getChildren(node.id);
+  let childX = x;
+
+  children.forEach(child=>{
+    const childWidth = computeWidth(child.id);
+    drawNode(child, childX, y + 150);
+    childX += childWidth * 150;
+  });
+}
+
+function drawLines(){
+  const svg = document.getElementById("lines");
+
+  nodes.forEach(n=>{
+    if(n.parent){
+      const p = nodes.find(x=>x.id==n.parent);
+      if(!p) return;
+
+      const path = document.createElementNS("http://www.w3.org/2000/svg","path");
+
+      const startX = p.x + 45;
+      const startY = p.y + 90;
+      const endX   = n.x + 45;
+      const endY   = n.y;
+      const midY   = (startY + endY) / 2;
+
+      const d = `M${startX},${startY} C${startX},${midY} ${endX},${midY} ${endX},${endY}`;
+
+      path.setAttribute("d", d);
+      path.setAttribute("stroke", "#00c9a7");
+      path.setAttribute("stroke-width", "3");
+      path.setAttribute("fill", "none");
+      path.setAttribute("marker-end", "url(#arrow)");
+
+      svg.appendChild(path);
+    }
+  });
+}
+
+function defineArrowMarker(svg){
+  const defs = document.createElementNS("http://www.w3.org/2000/svg","defs");
+  const marker = document.createElementNS("http://www.w3.org/2000/svg","marker");
+
+  marker.setAttribute("id","arrow");
+  marker.setAttribute("markerWidth","10");
+  marker.setAttribute("markerHeight","10");
+  marker.setAttribute("refX","5");
+  marker.setAttribute("refY","3");
+  marker.setAttribute("orient","auto");
+
+  const path = document.createElementNS("http://www.w3.org/2000/svg","path");
+  path.setAttribute("d","M0,0 L0,6 L9,3 z");
+  path.setAttribute("fill","#00c9a7");
+
+  marker.appendChild(path);
+  defs.appendChild(marker);
+  svg.appendChild(defs);
+}
+
+function showMenu(e, node){
+  selectedNode = node;
+  const menu = document.getElementById("menu");
+
+  menu.style.left = (e.pageX - 60) + "px";
+  menu.style.top  = (e.pageY - 20) + "px";
+  menu.style.display = "flex";
+}
+
+function hideMenu(){
+  document.getElementById("menu").style.display = "none";
+}
+
+document.addEventListener("click", hideMenu);
+
+function editNode(){
+  if (!selectedNode) return;
+  const newName = prompt("أدخل الاسم الجديد:", selectedNode.name);
+  if (newName && newName.trim()){
+    selectedNode.name = newName.trim();
+    render();
+  }
+  hideMenu();
+}
+
+function addChild(){
+  if (!selectedNode) return;
+  const childName = prompt("اسم الابن:");
+  if (childName && childName.trim()){
+    nodes.push({
+      id: Date.now(),
+      name: childName.trim(),
+      parent: selectedNode.id,
+      x: 0,
+      y: 0
+    });
+    updateParent();
+    render();
+  }
+  hideMenu();
+}
+
+function deleteNode(){
+  if (!selectedNode) return;
+
+  function removeWithChildren(id){
+    const children = getChildren(id);
+    children.forEach(c => removeWithChildren(c.id));
+    nodes = nodes.filter(n => n.id !== id);
+  }
+
+  removeWithChildren(selectedNode.id);
+  selectedNode = null;
+  updateParent();
+  render();
+  hideMenu();
+}
+
+function zoomIn(){
+  scale += 0.1;
+  document.getElementById("tree-wrapper").style.transform = `scale(${scale})`;
+}
+
+function zoomOut(){
+  scale -= 0.1;
+  if (scale < 0.1) scale = 0.1;
+  document.getElementById("tree-wrapper").style.transform = `scale(${scale})`;
+}
+
+function autoScale(){
+  const container = document.getElementById("tree-container");
+  const wrapper   = document.getElementById("tree-wrapper");
+
+  const contentWidth  = wrapper.scrollWidth;
+  const contentHeight = wrapper.scrollHeight;
+
+  const scaleX = container.clientWidth / contentWidth;
+  const scaleY = container.clientHeight / contentHeight;
+
+  scale = Math.min(scaleX, scaleY, 1);
+  wrapper.style.transform = `scale(${scale})`;
+}
+</script>
+
+</body>
+</html>
